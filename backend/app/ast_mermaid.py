@@ -85,6 +85,8 @@ def _emit_stmt(stmt: SgNode, prev: Prev, lines: list[str], counter) -> Prev:
         return _emit_return(stmt, prev, lines, counter)
     if kind in ("break_statement", "continue_statement"):
         return _emit_jump(stmt, prev, lines, counter)
+    if kind == "comment":
+        return prev  # skip comments — not part of control flow
     if kind == "compound_statement":
         # Naked block — recurse without emitting a node
         return _traverse(_body_stmts(stmt), prev, lines, counter)
@@ -95,6 +97,7 @@ def _emit_stmt(stmt: SgNode, prev: Prev, lines: list[str], counter) -> Prev:
 # ---------------------------------------------------------------------------
 # Emitters
 # ---------------------------------------------------------------------------
+
 
 def _emit_process(stmt: SgNode, prev: Prev, lines: list[str], counter) -> Prev:
     """Rectangle node for generic statements."""

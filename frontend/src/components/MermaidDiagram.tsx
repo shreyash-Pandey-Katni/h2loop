@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import mermaid from "mermaid";
+import { downloadSvg, downloadPng } from "../utils/exportDiagram";
 
 mermaid.initialize({ startOnLoad: false, theme: "default" });
 
@@ -7,7 +8,12 @@ const MIN_SCALE = 0.2;
 const MAX_SCALE = 4;
 const ZOOM_STEP = 0.15;
 
-export function MermaidDiagram({ syntax }: { syntax: string }) {
+interface MermaidDiagramProps {
+  syntax: string;
+  functionName?: string;
+}
+
+export function MermaidDiagram({ syntax, functionName }: MermaidDiagramProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<HTMLDivElement>(null);
 
@@ -105,6 +111,16 @@ export function MermaidDiagram({ syntax }: { syntax: string }) {
 
   const pct = Math.round(scale * 100);
 
+  const handleExportSvg = useCallback(() => {
+    const svg = svgRef.current?.querySelector("svg");
+    if (svg) downloadSvg(svg, functionName ?? "diagram");
+  }, [functionName]);
+
+  const handleExportPng = useCallback(() => {
+    const svg = svgRef.current?.querySelector("svg");
+    if (svg) downloadPng(svg, functionName ?? "diagram");
+  }, [functionName]);
+
   if (renderError) {
     return (
       <div className="flex items-center justify-center h-48 bg-slate-50 rounded-lg border border-dashed border-slate-300">
@@ -114,7 +130,7 @@ export function MermaidDiagram({ syntax }: { syntax: string }) {
   }
 
   return (
-    <div className="flex flex-col rounded-lg border border-slate-200 bg-white overflow-hidden">
+    <div className="flex flex-col h-full rounded-lg border border-slate-200 bg-white overflow-hidden">
       {/* Toolbar */}
       <div className="flex items-center gap-1 px-3 py-1.5 border-b border-slate-100 bg-slate-50/60">
         <button
@@ -142,12 +158,27 @@ export function MermaidDiagram({ syntax }: { syntax: string }) {
         >
           Reset
         </button>
+        <div className="w-px h-4 bg-slate-200 mx-1" />
+        <button
+          onClick={handleExportSvg}
+          className="text-xs text-slate-500 hover:text-slate-700 px-2 py-1 rounded hover:bg-slate-200 transition-colors"
+          title="Download SVG"
+        >
+          SVG
+        </button>
+        <button
+          onClick={handleExportPng}
+          className="text-xs text-slate-500 hover:text-slate-700 px-2 py-1 rounded hover:bg-slate-200 transition-colors"
+          title="Download PNG"
+        >
+          PNG
+        </button>
       </div>
 
       {/* Diagram viewport */}
       <div
         ref={containerRef}
-        className={`relative h-96 overflow-hidden bg-[repeating-conic-gradient(rgb(241_245_249)_0%_25%,transparent_0%_50%)] bg-[length:20px_20px] ${
+        className={`relative flex-1 min-h-0 overflow-hidden bg-[repeating-conic-gradient(rgb(241_245_249)_0%_25%,transparent_0%_50%)] bg-[length:20px_20px] ${
           dragging ? "cursor-grabbing" : "cursor-grab"
         }`}
         onPointerDown={handlePointerDown}

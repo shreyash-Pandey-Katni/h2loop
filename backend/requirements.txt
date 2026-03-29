@@ -4,7 +4,4 @@ httpx
 ast-grep-py
 python-multipart
 litellm==1.82.5
-
-# test dependencies
-pytest
-pytest-asyncio
+aiosqlite

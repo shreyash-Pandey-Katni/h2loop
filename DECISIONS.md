@@ -18,16 +18,18 @@ All significant design choices made for the C Code Analyzer project, along with 
 
 ---
 
-## ADR-002: In-memory JobStore with threading.Lock
+## ADR-002: SQLite with WAL mode over in-memory store
 
-**Decision**: Store all jobs in a plain Python `dict` protected by a `threading.Lock`, with no external database.
+**Decision**: Use async SQLite (`aiosqlite`) with WAL journal mode for persistent job and function-result storage, replacing the original in-memory `dict` + `threading.Lock`.
 
 **Reasoning**:
-- The assignment scope does not require persistence across restarts.
-- Eliminates the operational complexity of running and connecting to a database service.
-- `threading.Lock` is sufficient because the worker runs in a thread, not a separate process.
+- Jobs and results survive backend restarts — critical for any non-trivial deployment.
+- WAL (Write-Ahead Logging) mode allows concurrent reads while a write is in progress, avoiding lock contention between the API reader and the worker writer.
+- SQLite requires zero operational overhead — no separate database service, no TCP connection, no credentials.
+- The database file lives in a Docker volume (`backend_data:/app/data`), so data persists across container recreations.
+- `aiosqlite` provides an async interface that integrates cleanly with FastAPI's event loop.
 
-**Trade-off**: All job data is lost on backend restart. Acceptable for this scope; a persistent store (SQLite, PostgreSQL) would be the next step in production.
+**Trade-off**: Single-writer limitation of SQLite. Acceptable for the current single-worker architecture; a move to PostgreSQL would be needed for multi-process writes.
 
 ---
 
@@ -60,16 +62,16 @@ All significant design choices made for the C Code Analyzer project, along with 
 
 ---
 
-## ADR-005: Qwen 2.5 via Ollama as default LLM
+## ADR-005: Granite 4 via Ollama as default LLM
 
-**Decision**: Default `LLM_MODEL=ollama/qwen2.5` running locally via the `ollama/ollama` Docker image.
+**Decision**: Default `LLM_MODEL=ollama/granite4` running locally via the `ollama/ollama` Docker image.
 
 **Reasoning**:
 - No API key required — works out of the box after `docker-compose up`.
-- Qwen 2.5 has strong code understanding capabilities suitable for Mermaid generation.
+- IBM Granite 4 has strong code understanding capabilities suitable for Mermaid generation.
 - Runs entirely locally — no external network dependency or cost per call.
 
-**Trade-off**: Requires downloading the model (~4-5 GB). Slower than hosted APIs on CPU. Can be swapped via `.env` for any LiteLLM-supported provider.
+**Trade-off**: Requires downloading the model. Slower than hosted APIs on CPU. Can be swapped via `.env` for any LiteLLM-supported provider.
 
 ---
 
@@ -198,6 +200,104 @@ All significant design choices made for the C Code Analyzer project, along with 
 - Requires: `confluent-kafka` (or `aiokafka`) in `requirements.txt`, a `kafka` + `zookeeper` service in `docker-compose.yml`.
 
 **Why deferred**: Adds significant operational complexity (Kafka + Zookeeper services, topic management, consumer group offsets) that is unnecessary for the current single-instance scope.
+
+---
+
+## ADR-017: CORS origins from environment variable
+
+**Decision**: Read allowed CORS origins from the `CORS_ORIGINS` environment variable (comma-separated), defaulting to `http://localhost:3000`.
+
+**Reasoning**:
+- Hardcoding `*` (allow-all) is a security risk — any site could make authenticated API calls.
+- An env var makes it trivial to add production domains without code changes.
+- The default value covers the local development workflow.
+
+---
+
+## ADR-018: Health endpoint with Docker healthcheck
+
+**Decision**: Add `GET /api/health` returning `{"status": "ok"}`, and configure Docker Compose to probe it.
+
+**Reasoning**:
+- Docker Compose `healthcheck` marks the backend container as healthy/unhealthy, enabling `depends_on: condition: service_healthy` for dependent services.
+- Provides a standard probe target for load balancers and monitoring in production.
+- Zero-cost endpoint — no database query, just a JSON response.
+
+---
+
+## ADR-019: Input size cap at 100 KB
+
+**Decision**: Limit the `code` field in `POST /api/jobs` to 100,000 characters via Pydantic `Field(max_length=100_000)`.
+
+**Reasoning**:
+- Prevents accidental or malicious submission of massive payloads that would stall the LLM or exhaust memory.
+- 100 KB comfortably covers any reasonable C source file while blocking abuse.
+- Pydantic validates at the request boundary — rejected before any processing begins.
+
+---
+
+## ADR-020: Separate production and dev requirements
+
+**Decision**: Split Python dependencies into `requirements.txt` (production only) and `requirements-dev.txt` (adds pytest, pytest-asyncio).
+
+**Reasoning**:
+- The production Docker image installs only `requirements.txt`, keeping the image smaller and reducing the attack surface.
+- `requirements-dev.txt` uses `-r requirements.txt` to inherit production deps, so local development gets everything.
+
+---
+
+## ADR-021: Batch query for function results (N+1 fix)
+
+**Decision**: In `all_jobs()`, fetch all function results in a single `WHERE job_id IN (...)` query and group by job ID in Python, instead of issuing one query per job.
+
+**Reasoning**:
+- The original implementation executed N+1 queries (1 for jobs + 1 per job for results), which degrades linearly as job count grows.
+- A single batch query reduces database round-trips to exactly 2 regardless of job count.
+- Grouping in a Python `dict` is trivial and keeps the database layer simple.
+
+---
+
+## ADR-022: Sanitize error messages in WebSocket broadcasts
+
+**Decision**: Broadcast a generic `"Analysis failed. Check job details for more info."` message over WebSocket when a job fails, while storing the raw exception in the database.
+
+**Reasoning**:
+- Raw `str(e)` can leak internal paths, stack traces, or LLM API error details to the client.
+- The detailed error remains accessible via `GET /api/jobs/{id}` for debugging, but is not pushed proactively to all connected clients.
+- Follows the principle of minimal information exposure at system boundaries.
+
+---
+
+## ADR-023: Split-pane layout (diagram + source code)
+
+**Decision**: Display function results in a split-pane view — interactive Mermaid diagram on the left, original C source code and Mermaid syntax on the right — with a toggle button to collapse the right panel.
+
+**Reasoning**:
+- The assignment explicitly requires showing the original C code alongside the generated flowchart for comparison.
+- A collapsible right panel lets users maximize the diagram when they don't need the source view.
+- The backend now includes the function's `code` in the results serialization, making the C source available to the frontend without an extra API call.
+
+---
+
+## ADR-024: In-place state update over page reload
+
+**Decision**: After "Fix with AI" regenerates a diagram, update the React state in-place via `updateFunctionResult()` in `JobContext` instead of calling `window.location.reload()`.
+
+**Reasoning**:
+- A full page reload discards all React state — sidebar scroll position, expanded sections, streaming tokens, panel open/close state.
+- The fix API returns the new `{ name, mermaid }` directly, so we can patch the single affected result in the `currentJob.results` array without re-fetching.
+- Standard React pattern: lift state updates into context so any consuming component re-renders automatically.
+
+---
+
+## ADR-025: `datetime.now(timezone.utc)` over `datetime.utcnow()`
+
+**Decision**: Use `datetime.now(timezone.utc)` instead of the deprecated `datetime.utcnow()` for all timestamp generation.
+
+**Reasoning**:
+- `datetime.utcnow()` is deprecated since Python 3.12 — it returns a naive datetime with no timezone info, which is error-prone.
+- `datetime.now(timezone.utc)` returns a timezone-aware datetime, eliminating ambiguity.
+- Ensures forward compatibility with future Python versions that may remove `utcnow()`.
 
 ---
 
