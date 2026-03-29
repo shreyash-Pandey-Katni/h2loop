@@ -4,6 +4,14 @@ from app import llm_client
 # Validate that the generated Mermaid syntax is correct by checking for the header and basic structure.
 _HEADER = re.compile(r'^flowchart\s+(TD|LR|BT|RL|TB)\b', re.IGNORECASE)
 
+# Delimiter pairs for node labels (longest first so ([". matches before [").
+_LABEL_PAIRS = [
+    ('(["', '"])'),   # stadium
+    ('{{"', '"}}'),   # hexagon
+    ('["', '"]'),      # square
+    ('{"', '"}'),      # diamond
+]
+
 # Valid node shape patterns:  A[..] A{..} A(..) A([..]) A((..))
 _NODE_DEF = re.compile(r'^\s*\w+(\[.*?\]|\{.*?\}|\(.*?\)|\(\[.*?\]\)|\(\(.*?\)\))\s*$')
 
@@ -66,6 +74,27 @@ def validate(mermaid: str) -> tuple[bool, str]:
 
     return True, ""
 
+def _sanitize_node_labels(mermaid: str) -> str:
+    """Replace double quotes inside node labels with single quotes."""
+    lines = mermaid.splitlines()
+    result = []
+    for line in lines:
+        for open_d, close_d in _LABEL_PAIRS:
+            start = line.find(open_d)
+            end = line.rfind(close_d)
+            if start != -1 and end != -1 and end > start + len(open_d) - 1:
+                inner_start = start + len(open_d)
+                inner_end = end
+                prefix = line[:inner_start]
+                content = line[inner_start:inner_end]
+                suffix = line[inner_end:]
+                content = content.replace('\\"', "'").replace('"', "'").replace("\\'", "'")
+                line = prefix + content + suffix
+                break
+        result.append(line)
+    return "\n".join(result)
+
+
 def _fallback(fn_code: str) -> str:
     """Minimal valid flowchart when LLM output is unrecoverable."""
     # Extract function name from first line, e.g. "int foo(..." -> "foo"
@@ -74,9 +103,10 @@ def _fallback(fn_code: str) -> str:
     return f'flowchart TD\n    N1(["{name}"])\n    N1 --> N2(["End"])'
 
 
-def validate_and_fix(mermaid: str, fn_code: str, max_retries: int = 2, model: str | None = None) -> str:
+def validate_and_fix(mermaid: str, fn_code: str, max_retries: int = 3, model: str | None = None) -> str:
     if not mermaid or not mermaid.strip():
         return _fallback(fn_code)
+    mermaid = _sanitize_node_labels(mermaid)
     ok, msg = validate(mermaid)
     if ok:
         return mermaid

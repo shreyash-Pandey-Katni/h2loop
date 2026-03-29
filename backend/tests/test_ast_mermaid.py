@@ -1,4 +1,4 @@
-"""Tests for ast_mermaid.generate — TC-AM-01 through TC-AM-15."""
+"""Tests for ast_mermaid.generate — TC-AM-01 through TC-AM-18."""
 
 import re
 from app.ast_mermaid import generate
@@ -82,7 +82,7 @@ def test_while_loop_backedge():
     assert "-->|Yes|" in result
     assert "-->|No|" in result
     # Condition node ID appears as both source and target (back-edge)
-    cond_match = re.search(r'N(\d+)\{"', result)
+    cond_match = re.search(r'N(\d+)\{\{"', result)
     assert cond_match
     cond_id = f"N{cond_match.group(1)}"
     targets = re.findall(rf'-->\s*{cond_id}\b', result)
@@ -97,8 +97,8 @@ def test_for_loop_backedge():
         return s;
     }"""
     result = generate(_fn("sum_n", code))
-    # for loop diamond should have a back-edge
-    cond_match = re.search(r'N(\d+)\{"', result)
+    # for loop hexagon should have a back-edge
+    cond_match = re.search(r'N(\d+)\{\{"', result)
     assert cond_match
     cond_id = f"N{cond_match.group(1)}"
     assert cond_id in result.split("-->")[-1] or result.count(cond_id) >= 3
@@ -175,7 +175,29 @@ def test_nested_if_inside_for():
         }
     }"""
     result = generate(_fn("nested", code))
-    diamonds = re.findall(r'N\d+\{"', result)
-    assert len(diamonds) >= 2
+    # Hexagon for loop + diamond for if = at least 2 condition nodes
+    conditions = re.findall(r'N\d+\{\{?"{1}', result)
+    assert len(conditions) >= 2
     ok, _ = validate(result)
     assert ok
+
+
+# ---- Comments --------------------------------------------------------
+
+def test_comments_are_ignored():
+    """TC-AM-16: Comments must not appear as flowchart nodes."""
+    code = "void f(void) { // init counter\n    int x = 0; /* check bounds */ }"
+    result = generate(_fn("f", code))
+    assert "init counter" not in result
+    assert "check bounds" not in result
+    assert '[/"' not in result  # no parallelogram nodes
+
+
+def test_comment_does_not_break_flow():
+    """TC-AM-17: Comments between statements should not disrupt edges."""
+    code = "void f(void) { int x = 0;\n    // step 2\n    x++; }"
+    result = generate(_fn("f", code))
+    # Two process rectangle nodes, no comment nodes
+    rectangles = re.findall(r'N\d+\["', result)
+    assert len(rectangles) >= 2
+    assert "step 2" not in result

@@ -1,7 +1,7 @@
 import litellm, os, re
 
 # Defaults from env — used when no per-request override is provided
-DEFAULT_MODEL = os.getenv("LLM_MODEL", "ollama/granite4")
+DEFAULT_MODEL = os.getenv("LLM_MODEL", "ollama/qwen2.5-coder:7b")
 DEFAULT_API_BASE = os.getenv("LLM_API_BASE", "http://localhost:11434")
 
 # Provider configs: model prefix -> litellm model string + required env/api_base
@@ -37,6 +37,9 @@ CRITICAL RULES:
 3. for/while loops MUST use {"..."} diamond for the condition with -->|Yes| and -->|No| edges.
 4. for/while loops MUST have a back-edge from the last body node back to the condition node.
 5. return nodes MUST use (["..."]) stadium shape.
+6. Inside node labels, use SINGLE QUOTES only. NEVER use double quotes inside brackets.
+   Good: N1["printf('hello')"]
+   Bad:  N1["printf(\"hello\")"]
 
 Example 1 - for loop (NOTE: N3 is a diamond, N4 loops back to N3):
 Input:
@@ -180,6 +183,7 @@ def _call(system: str, user: str, model: str | None = None) -> str:
             {"role": "user", "content": user},
         ],
         timeout=300,
+        temperature=0,
         **kwargs,
     )
     content = response.choices[0].message.content
@@ -217,9 +221,41 @@ def _clean_response(text: str) -> str:
     return "\n".join(kept).strip()
 
 
-def generate(func_code: str, model: str | None = None) -> str:
-    prompt = _GENERATE_PROMPT_PREFIX + func_code
+def _build_prompt(func_code: str, signals_text: str | None = None) -> str:
+    """Build the user prompt, optionally injecting pre-computed code signals."""
+    parts = [_GENERATE_PROMPT_PREFIX]
+    if signals_text:
+        parts.append(signals_text + "\n\n")
+    parts.append(func_code)
+    return "".join(parts)
+
+
+def generate(func_code: str, model: str | None = None, signals_text: str | None = None) -> str:
+    prompt = _build_prompt(func_code, signals_text)
     return _clean_response(_call(_SYSTEM_PROMPT, prompt, model=model))
+
+
+def generate_stream(func_code: str, model: str | None = None, signals_text: str | None = None):
+    """Yield (token, accumulated) tuples for streaming LLM output."""
+    kwargs = _resolve_model(model)
+    prompt = _build_prompt(func_code, signals_text)
+    response = litellm.completion(
+        messages=[
+            {"role": "system", "content": _SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        stream=True,
+        timeout=300,
+        temperature=0,
+        **kwargs,
+    )
+    accumulated = ""
+    for chunk in response:
+        delta = chunk.choices[0].delta.content
+        if delta:
+            accumulated += delta
+            yield delta, accumulated
+    return accumulated
 
 
 def fix(mermaid: str, func_code: str, error: str = "Unknown syntax error", model: str | None = None) -> str:

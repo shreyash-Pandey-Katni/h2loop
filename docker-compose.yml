@@ -3,8 +3,7 @@ services:
     image: ollama/ollama
     volumes:
       - ollama_data:/root/.ollama
-    ports:
-      - "11434:11434"
+    # Port not exposed — only accessible within Docker network
     healthcheck:
       test: ["CMD-SHELL", "ollama list || exit 1"]
       interval: 10s
@@ -25,10 +24,17 @@ services:
   backend:
     build: ./backend
     ports:
-      - "8000:8000"
+      - "8001:8000"
     env_file: .env
     environment:
       LLM_API_BASE: http://ollama:11434
+    volumes:
+      - backend_data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import urllib.request; urllib.request.urlopen(\"http://localhost:8000/api/health\")' || exit 1"]
+      interval: 10s
+      retries: 3
+      start_period: 5s
     depends_on:
       ollama-pull:
         condition: service_completed_successfully
@@ -38,7 +44,9 @@ services:
     ports:
       - "3000:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
   ollama_data:
+  backend_data:

@@ -3,6 +3,7 @@ export type JobStatus = "pending" | "running" | "completed" | "failed" | "cancel
 export interface FunctionResult {
   name: string;
   mermaid: string;
+  code?: string;
 }
 
 export interface Job {
@@ -21,4 +22,5 @@ export type WsMessage =
   | { type: "start"; total: number }
   | { type: "progress"; processed: number; total: number; latest: FunctionResult }
   | { type: "complete" }
-  | { type: "error"; error: string };
+  | { type: "error"; error: string }
+  | { type: "token"; content: string; func_index: number };

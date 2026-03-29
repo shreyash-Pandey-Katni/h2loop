@@ -1,7 +1,7 @@
-"""Tests for mermaid_validator — TC-MV-01 through TC-MV-12, TC-MVF-01 through TC-MVF-04."""
+"""Tests for mermaid_validator — TC-MV-01 through TC-MV-12, TC-MVF-01 through TC-MVF-04, TC-SAN-01 through TC-SAN-05."""
 
 from unittest.mock import patch, MagicMock
-from app.mermaid_validator import validate, validate_and_fix
+from app.mermaid_validator import validate, validate_and_fix, _sanitize_node_labels
 
 
 # ---- validate() — valid cases ----------------------------------------
@@ -128,9 +128,65 @@ def test_invalid_fixed_on_second_retry(mock_llm):
 
 
 @patch("app.mermaid_validator.llm_client")
-def test_all_retries_fail_returns_best_effort(mock_llm):
+def test_all_retries_fail_returns_fallback(mock_llm):
     """TC-MVF-04"""
     mock_llm.fix.return_value = "still bad"
     result = validate_and_fix("bad input", "int f(){}", max_retries=2)
-    assert result == "still bad"
+    # When all retries fail, returns a minimal valid fallback diagram
+    assert result.startswith("flowchart TD")
     assert mock_llm.fix.call_count == 2
+
+
+@patch("app.mermaid_validator.llm_client")
+def test_default_retries_is_three(mock_llm):
+    """TC-MVF-05: default max_retries bumped to 3."""
+    mock_llm.fix.return_value = "still bad"
+    result = validate_and_fix("bad input", "int f(){}")
+    assert result.startswith("flowchart TD")
+    assert mock_llm.fix.call_count == 3
+
+
+# ---- _sanitize_node_labels() -----------------------------------------
+
+def test_sanitize_replaces_inner_double_quotes():
+    """TC-SAN-01: double quotes inside ["..."] become single quotes."""
+    line = 'flowchart TD\n    N1["printf(\\"hello\\")"]'
+    result = _sanitize_node_labels(line)
+    assert '"hello"' not in result
+    assert "printf('hello')" in result
+
+
+def test_sanitize_leaves_edges_untouched():
+    """TC-SAN-02: edge lines pass through unchanged."""
+    line = '    N1 --> N2'
+    assert _sanitize_node_labels(line) == line
+
+
+def test_sanitize_stadium_shape():
+    """TC-SAN-03: (["..."]) labels are sanitized too."""
+    line = '    N1(["return \\"val\\""])'
+    result = _sanitize_node_labels(line)
+    assert "return 'val'" in result
+
+
+def test_sanitize_diamond_shape():
+    """TC-SAN-04: {"..."} labels are sanitized."""
+    line = '    N1{"x \\"==\\" 0"}'
+    result = _sanitize_node_labels(line)
+    assert "'=='" in result
+
+
+def test_sanitize_full_flowchart():
+    """TC-SAN-05: sanitizer fixes a real SLM failure pattern."""
+    # Real failure: inner double quotes create odd quote count
+    broken = (
+        'flowchart TD\n'
+        '    N1["printf(%.2f %s\\n", avg, status);"]\n'
+        '    N1 --> N2["done"]'
+    )
+    ok_before, _ = validate(broken)
+    assert ok_before is False
+    # After sanitization, inner quotes become single quotes → passes
+    fixed = _sanitize_node_labels(broken)
+    ok_after, _ = validate(fixed)
+    assert ok_after is True
