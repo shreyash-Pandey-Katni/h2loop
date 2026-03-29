@@ -1,5 +1,8 @@
+import logging
 import re
 from app import llm_client
+
+logger = logging.getLogger("app.mermaid_validator")
 
 # Validate that the generated Mermaid syntax is correct by checking for the header and basic structure.
 _HEADER = re.compile(r'^flowchart\s+(TD|LR|BT|RL|TB)\b', re.IGNORECASE)
@@ -105,17 +108,22 @@ def _fallback(fn_code: str) -> str:
 
 def validate_and_fix(mermaid: str, fn_code: str, max_retries: int = 3, model: str | None = None) -> str:
     if not mermaid or not mermaid.strip():
+        logger.warning("Empty mermaid input, returning fallback")
         return _fallback(fn_code)
     mermaid = _sanitize_node_labels(mermaid)
     ok, msg = validate(mermaid)
     if ok:
         return mermaid
-    for _ in range(max_retries):
+    logger.info("Validation failed: %s — attempting up to %d retries", msg, max_retries)
+    for attempt in range(max_retries):
         mermaid = llm_client.fix(mermaid, fn_code, error=msg, model=model)
         if not mermaid or not mermaid.strip():
+            logger.debug("Retry %d: LLM returned empty response", attempt + 1)
             continue
         ok, msg = validate(mermaid)
         if ok:
+            logger.info("Validation passed after %d retry(ies)", attempt + 1)
             return mermaid
-    # All retries exhausted — return a minimal valid diagram rather than broken syntax
+        logger.debug("Retry %d failed: %s", attempt + 1, msg)
+    logger.warning("All %d retries exhausted, returning fallback diagram", max_retries)
     return _fallback(fn_code)

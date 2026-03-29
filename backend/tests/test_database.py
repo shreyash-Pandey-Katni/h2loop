@@ -135,3 +135,24 @@ async def test_all_jobs_includes_function_results():
     jobs = await database.all_jobs()
     assert len(jobs) == 1
     assert len(jobs[0].results) == 1
+
+
+@pytest.mark.asyncio
+async def test_create_job_with_diagram_mode():
+    job = await database.create_job("int f(){}", diagram_mode="ast")
+    assert job.diagram_mode == "ast"
+
+
+@pytest.mark.asyncio
+async def test_get_job_returns_diagram_mode():
+    job = await database.create_job("int f(){}", diagram_mode="llm")
+    retrieved = await database.get_job(job.job_id)
+    assert retrieved.diagram_mode == "llm"
+
+
+@pytest.mark.asyncio
+async def test_create_job_diagram_mode_default_none():
+    job = await database.create_job("int f(){}")
+    assert job.diagram_mode is None
+    retrieved = await database.get_job(job.job_id)
+    assert retrieved.diagram_mode is None

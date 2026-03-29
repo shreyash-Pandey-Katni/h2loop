@@ -272,3 +272,96 @@ def test_llm_mode_uses_llm_client(mock_db, mock_aa, mock_llm, mock_am, mock_mv, 
     mock_am.generate.assert_not_called()
 
     loop.call_soon_threadsafe(loop.stop)
+
+
+@patch("app.worker.DIAGRAM_MODE", "llm")
+@patch("app.worker.context")
+@patch("app.worker.mermaid_validator")
+@patch("app.worker.ast_mermaid")
+@patch("app.worker.llm_client")
+@patch("app.worker.ast_analyzer")
+@patch("app.worker.database")
+def test_per_job_ast_overrides_global_llm(mock_db, mock_aa, mock_llm, mock_am, mock_mv, mock_ctx):
+    """TC-WK-09: Per-job diagram_mode='ast' overrides global DIAGRAM_MODE='llm'."""
+    job = _make_job()
+    job.diagram_mode = "ast"
+    mock_db.get_job = AsyncMock(return_value=job)
+    mock_db.update_job_status = AsyncMock()
+    mock_db.update_job_counts = AsyncMock()
+    mock_db.add_function_result = AsyncMock()
+    loop = _make_loop_mock()
+    mock_ctx.get_loop.return_value = loop
+
+    mock_aa.find_functions.return_value = [MOCK_FUNCTIONS[0]]
+    mock_am.generate.return_value = "flowchart TD\n    N1 --> N2"
+
+    from app.worker import _process_job
+    _process_job(job.job_id)
+
+    mock_am.generate.assert_called_once()
+    mock_llm.generate_stream.assert_not_called()
+
+    loop.call_soon_threadsafe(loop.stop)
+
+
+@patch("app.worker.DIAGRAM_MODE", "ast")
+@patch("app.worker.context")
+@patch("app.worker.mermaid_validator")
+@patch("app.worker.ast_mermaid")
+@patch("app.worker.llm_client")
+@patch("app.worker.ast_analyzer")
+@patch("app.worker.database")
+def test_per_job_llm_overrides_global_ast(mock_db, mock_aa, mock_llm, mock_am, mock_mv, mock_ctx):
+    """TC-WK-10: Per-job diagram_mode='llm' overrides global DIAGRAM_MODE='ast'."""
+    job = _make_job()
+    job.diagram_mode = "llm"
+    mock_db.get_job = AsyncMock(return_value=job)
+    mock_db.update_job_status = AsyncMock()
+    mock_db.update_job_counts = AsyncMock()
+    mock_db.add_function_result = AsyncMock()
+    loop = _make_loop_mock()
+    mock_ctx.get_loop.return_value = loop
+
+    mock_aa.find_functions.return_value = [MOCK_FUNCTIONS[0]]
+    mock_llm.generate_stream.return_value = iter([("tok", "tok")])
+    mock_llm._clean_response.return_value = "flowchart TD\n    N1 --> N2"
+    mock_mv.validate_and_fix.side_effect = lambda m, c, model=None: m
+
+    from app.worker import _process_job
+    _process_job(job.job_id)
+
+    mock_llm.generate_stream.assert_called_once()
+    mock_am.generate.assert_not_called()
+
+    loop.call_soon_threadsafe(loop.stop)
+
+
+@patch("app.worker.DIAGRAM_MODE", "ast")
+@patch("app.worker.context")
+@patch("app.worker.mermaid_validator")
+@patch("app.worker.ast_mermaid")
+@patch("app.worker.llm_client")
+@patch("app.worker.ast_analyzer")
+@patch("app.worker.database")
+def test_none_diagram_mode_falls_back_to_global(mock_db, mock_aa, mock_llm, mock_am, mock_mv, mock_ctx):
+    """TC-WK-11: Job with diagram_mode=None falls back to global DIAGRAM_MODE."""
+    job = _make_job()
+    job.diagram_mode = None
+    mock_db.get_job = AsyncMock(return_value=job)
+    mock_db.update_job_status = AsyncMock()
+    mock_db.update_job_counts = AsyncMock()
+    mock_db.add_function_result = AsyncMock()
+    loop = _make_loop_mock()
+    mock_ctx.get_loop.return_value = loop
+
+    mock_aa.find_functions.return_value = [MOCK_FUNCTIONS[0]]
+    mock_am.generate.return_value = "flowchart TD\n    N1 --> N2"
+
+    from app.worker import _process_job
+    _process_job(job.job_id)
+
+    # Global is "ast", so AST path should be used
+    mock_am.generate.assert_called_once()
+    mock_llm.generate_stream.assert_not_called()
+
+    loop.call_soon_threadsafe(loop.stop)

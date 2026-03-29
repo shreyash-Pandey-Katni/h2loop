@@ -3,9 +3,10 @@ import type { Job } from "../types";
 const BASE = "/api";
 
 export const api = {
-  createJob: async (code: string, model?: string): Promise<{ job_id: string; status: string }> => {
+  createJob: async (code: string, model?: string, diagramMode?: string): Promise<{ job_id: string; status: string }> => {
     const body: Record<string, string> = { code };
     if (model) body.model = model;
+    if (diagramMode) body.diagram_mode = diagramMode;
     const resp = await fetch(`${BASE}/jobs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

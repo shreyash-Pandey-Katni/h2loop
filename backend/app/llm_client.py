@@ -1,4 +1,6 @@
-import litellm, os, re
+import litellm, os, re, logging
+
+logger = logging.getLogger("app.llm_client")
 
 # Defaults from env — used when no per-request override is provided
 DEFAULT_MODEL = os.getenv("LLM_MODEL", "ollama/qwen2.5-coder:7b")
@@ -177,6 +179,7 @@ def _resolve_model(model: str | None) -> dict:
 
 def _call(system: str, user: str, model: str | None = None) -> str:
     kwargs = _resolve_model(model)
+    logger.debug("LLM call: model=%s", kwargs.get("model"))
     response = litellm.completion(
         messages=[
             {"role": "system", "content": system},
@@ -239,6 +242,7 @@ def generate_stream(func_code: str, model: str | None = None, signals_text: str 
     """Yield (token, accumulated) tuples for streaming LLM output."""
     kwargs = _resolve_model(model)
     prompt = _build_prompt(func_code, signals_text)
+    logger.debug("LLM stream: model=%s", kwargs.get("model"))
     response = litellm.completion(
         messages=[
             {"role": "system", "content": _SYSTEM_PROMPT},

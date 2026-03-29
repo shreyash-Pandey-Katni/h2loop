@@ -147,3 +147,43 @@ async def test_get_job_results_mermaid_starts_with_flowchart(client):
     resp = await client.get(f"/api/jobs/{job_id}")
     for r in resp.json()["results"]:
         assert r["mermaid"].startswith("flowchart TD")
+
+
+# ---- diagram_mode tests ---------------------------------------------
+
+@pytest.mark.asyncio
+async def test_create_job_with_diagram_mode(client):
+    """TC-API-12: POST /api/jobs with diagram_mode='ast' returns 201."""
+    with patch("app.worker.enqueue"):
+        resp = await client.post("/api/jobs", json={"code": "int f(){}", "diagram_mode": "ast"})
+    assert resp.status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_create_job_invalid_diagram_mode_422(client):
+    """TC-API-13: POST /api/jobs with invalid diagram_mode returns 422."""
+    resp = await client.post("/api/jobs", json={"code": "int f(){}", "diagram_mode": "invalid"})
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_get_job_includes_diagram_mode(client):
+    """TC-API-14: GET /api/jobs/{id} includes diagram_mode in response."""
+    with patch("app.worker.enqueue"):
+        resp = await client.post("/api/jobs", json={"code": "int f(){}", "diagram_mode": "ast"})
+    job_id = resp.json()["job_id"]
+
+    resp = await client.get(f"/api/jobs/{job_id}")
+    assert resp.status_code == 200
+    assert resp.json()["diagram_mode"] == "ast"
+
+
+@pytest.mark.asyncio
+async def test_get_job_diagram_mode_null_when_omitted(client):
+    """TC-API-15: GET /api/jobs/{id} returns diagram_mode=null when not specified."""
+    with patch("app.worker.enqueue"):
+        resp = await client.post("/api/jobs", json={"code": "int f(){}"})
+    job_id = resp.json()["job_id"]
+
+    resp = await client.get(f"/api/jobs/{job_id}")
+    assert resp.json()["diagram_mode"] is None

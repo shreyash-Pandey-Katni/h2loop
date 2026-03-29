@@ -1,9 +1,13 @@
+import logging
+
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException
 from pydantic import BaseModel, Field
+from typing import Literal
 from app.models import JobStatus
 from app.ws_manager import ws_manager
 from app import worker, llm_client, mermaid_validator, database
 
+logger = logging.getLogger("app.routes")
 router = APIRouter()
 
 MAX_CODE_LENGTH = 100_000  # 100 KB
@@ -11,6 +15,7 @@ MAX_CODE_LENGTH = 100_000  # 100 KB
 class CreateJobRequest(BaseModel):
     code: str = Field(..., max_length=MAX_CODE_LENGTH)
     model: str | None = None
+    diagram_mode: Literal["ast", "llm"] | None = None
 
 @router.get("/api/health")
 async def health():
@@ -21,6 +26,7 @@ def _serialize(job, include_code:bool) -> dict:
         "job_id": job.job_id,
         "status": job.status.value if isinstance(job.status, JobStatus) else job.status,
         "model": job.model,
+        "diagram_mode": job.diagram_mode,
         "created_at": job.created_at.isoformat(),
         "total_functions": job.total_functions,
         "processed_functions": job.processed_functions,
@@ -33,7 +39,8 @@ def _serialize(job, include_code:bool) -> dict:
 
 @router.post("/api/jobs", status_code=201)
 async def create_job(req: CreateJobRequest):
-    job = await database.create_job(req.code, model=req.model)
+    job = await database.create_job(req.code, model=req.model, diagram_mode=req.diagram_mode)
+    logger.info("Created job %s (model=%s, diagram_mode=%s)", job.job_id, req.model, req.diagram_mode)
     worker.enqueue(job.job_id)
     return {"job_id": job.job_id, "status": job.status.value if isinstance(job.status, JobStatus) else job.status}
 
@@ -60,6 +67,7 @@ async def fix_function(job_id: str, func_index: int):
         raise HTTPException(status_code=404, detail="Function index out of range")
     fn_result = job.results[func_index]
 
+    logger.info("Fix requested for job %s function %d", job_id, func_index)
     new_mermaid = llm_client.generate(fn_result.code, model=job.model)
     new_mermaid = mermaid_validator.validate_and_fix(new_mermaid, fn_result.code, model=job.model)
 
