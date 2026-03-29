@@ -10,6 +10,7 @@ export interface Job {
   job_id: string;
   status: JobStatus;
   model: string | null;
+  diagram_mode: string | null;
   created_at: string;
   total_functions: number;
   processed_functions: number;

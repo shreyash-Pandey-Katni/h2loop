@@ -36,7 +36,7 @@ H2Loop converts C source code into interactive Mermaid flowcharts. Paste your co
 ### 1. Clone and configure
 
 ```bash
-git clone <repo-url> h2loop
+git clone https://github.com/shreyash-Pandey-Katni/h2loop.git
 cd h2loop
 ```
 

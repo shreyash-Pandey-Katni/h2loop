@@ -9,6 +9,12 @@ const MODEL_OPTIONS = [
   { value: "github/gpt-4o-mini", label: "GitHub — gpt-4o-mini" },
 ];
 
+const DIAGRAM_MODE_OPTIONS = [
+  { value: "", label: "Default (server)" },
+  { value: "ast", label: "AST (deterministic)" },
+  { value: "llm", label: "LLM (AI-generated)" },
+];
+
 const STATUS_DOT: Record<string, string> = {
   pending: "bg-slate-400",
   running: "bg-blue-500 animate-pulse",
@@ -43,6 +49,7 @@ export function Sidebar({ onNavigate }: SidebarProps) {
   const [newOpen, setNewOpen] = useState(false);
   const [code, setCode] = useState("");
   const [model, setModel] = useState("");
+  const [diagramMode, setDiagramMode] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -61,7 +68,7 @@ export function Sidebar({ onNavigate }: SidebarProps) {
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const { job_id } = await api.createJob(code, model || undefined);
+      const { job_id } = await api.createJob(code, model || undefined, diagramMode || undefined);
       setCode("");
       setNewOpen(false);
       refreshJobs();
@@ -154,15 +161,31 @@ export function Sidebar({ onNavigate }: SidebarProps) {
               className="w-full h-28 font-mono text-xs p-2 border border-slate-200 rounded-md bg-slate-50 focus:outline-none focus:ring-1 focus:ring-indigo-400 resize-y text-slate-800 placeholder:text-slate-300"
               spellCheck={false}
             />
-            <select
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              className="w-full px-2 py-1.5 text-xs border border-slate-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-indigo-400"
-            >
-              {MODEL_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>{opt.label}</option>
-              ))}
-            </select>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-500 mb-1">Model</label>
+              <select
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                disabled={diagramMode === "ast"}
+                className={`w-full px-2 py-1.5 text-xs border border-slate-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-indigo-400${diagramMode === "ast" ? " opacity-40 cursor-not-allowed" : ""}`}
+              >
+                {MODEL_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-500 mb-1">Diagram Mode</label>
+              <select
+                value={diagramMode}
+                onChange={(e) => setDiagramMode(e.target.value)}
+                className="w-full px-2 py-1.5 text-xs border border-slate-200 rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-indigo-400"
+              >
+                {DIAGRAM_MODE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </div>
             {submitError && (
               <p className="text-[11px] text-red-500">{submitError}</p>
             )}

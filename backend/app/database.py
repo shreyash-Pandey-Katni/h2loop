@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import datetime, timezone
 
 import aiosqlite
 
 from app.models import Job, JobStatus, FunctionResult
+
+logger = logging.getLogger("app.database")
 
 _db_path: str = "data/h2loop.db"
 _db: aiosqlite.Connection | None = None
@@ -16,6 +19,7 @@ _db: aiosqlite.Connection | None = None
 async def init_db(path: str = "data/h2loop.db") -> None:
     global _db_path, _db
     _db_path = path
+    logger.info("Initializing database at %s", path)
     _db = await aiosqlite.connect(path)
     _db.row_factory = aiosqlite.Row
     await _db.execute("PRAGMA journal_mode=WAL")
@@ -25,6 +29,7 @@ async def init_db(path: str = "data/h2loop.db") -> None:
             job_id TEXT PRIMARY KEY,
             code TEXT NOT NULL,
             model TEXT,
+            diagram_mode TEXT,
             status TEXT NOT NULL DEFAULT 'pending',
             created_at TEXT NOT NULL,
             total_functions INTEGER NOT NULL DEFAULT 0,
@@ -42,6 +47,13 @@ async def init_db(path: str = "data/h2loop.db") -> None:
         """
     )
     await _db.commit()
+    # Migration: add diagram_mode column to existing databases
+    try:
+        await _db.execute("ALTER TABLE jobs ADD COLUMN diagram_mode TEXT")
+        await _db.commit()
+        logger.info("Migration: added diagram_mode column")
+    except Exception:
+        logger.debug("Migration skipped: diagram_mode column already exists")
 
 
 async def close_db() -> None:
@@ -49,6 +61,7 @@ async def close_db() -> None:
     if _db:
         await _db.close()
         _db = None
+        logger.info("Database connection closed")
 
 
 def _conn() -> aiosqlite.Connection:
@@ -56,15 +69,15 @@ def _conn() -> aiosqlite.Connection:
     return _db
 
 
-async def create_job(code: str, model: str | None = None) -> Job:
+async def create_job(code: str, model: str | None = None, diagram_mode: str | None = None) -> Job:
     job_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc)
     await _conn().execute(
-        "INSERT INTO jobs (job_id, code, model, status, created_at) VALUES (?, ?, ?, ?, ?)",
-        (job_id, code, model, JobStatus.PENDING.value, now.isoformat()),
+        "INSERT INTO jobs (job_id, code, model, diagram_mode, status, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (job_id, code, model, diagram_mode, JobStatus.PENDING.value, now.isoformat()),
     )
     await _conn().commit()
-    return Job(job_id=job_id, code=code, model=model, created_at=now)
+    return Job(job_id=job_id, code=code, model=model, diagram_mode=diagram_mode, created_at=now)
 
 
 async def get_job(job_id: str) -> Job | None:
@@ -76,6 +89,7 @@ async def get_job(job_id: str) -> Job | None:
         job_id=row["job_id"],
         code=row["code"],
         model=row["model"],
+        diagram_mode=row["diagram_mode"],
         status=JobStatus(row["status"]),
         created_at=datetime.fromisoformat(row["created_at"]),
         total_functions=row["total_functions"],
@@ -117,6 +131,7 @@ async def all_jobs() -> list[Job]:
             job_id=row["job_id"],
             code=row["code"],
             model=row["model"],
+            diagram_mode=row["diagram_mode"],
             status=JobStatus(row["status"]),
             created_at=datetime.fromisoformat(row["created_at"]),
             total_functions=row["total_functions"],

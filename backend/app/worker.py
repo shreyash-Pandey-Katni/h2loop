@@ -1,16 +1,17 @@
-import queue, threading, os, asyncio
+import queue, threading, os, asyncio, logging
 from app.models import JobStatus, FunctionResult
 from app.ws_manager import ws_manager
 from app import ast_analyzer, llm_client, ast_mermaid, mermaid_validator, context, database, code_signals
 
+logger = logging.getLogger("app.worker")
+
 _queue: queue.Queue = queue.Queue()
 DIAGRAM_MODE = os.getenv("DIAGRAM_MODE", "llm")  # "ast" or "llm"
-
-print(f"Worker started with DIAGRAM_MODE={DIAGRAM_MODE}")
 def enqueue(job_id: str):
     _queue.put(job_id)
 
 def start():
+    logger.info("Starting worker thread (default DIAGRAM_MODE=%s)", DIAGRAM_MODE)
     t = threading.Thread(target=_loop, daemon=True)
     t.start()
 
@@ -31,13 +32,17 @@ def _broadcast(job_id: str, data: dict):
 def _process_job(job_id: str):
     job = _db(database.get_job(job_id))
     try:
+        logger.info("Processing job %s", job_id)
         _db(database.update_job_status(job_id, JobStatus.RUNNING))
         functions = ast_analyzer.find_functions(job.code)
+        logger.info("Job %s: found %d function(s)", job_id, len(functions))
         _db(database.update_job_counts(job_id, total_functions=len(functions)))
         _broadcast(job_id, {"type": "start", "total": len(functions)})
 
+        mode = job.diagram_mode or DIAGRAM_MODE
+        logger.debug("Job %s: using mode=%s (job.diagram_mode=%s)", job_id, mode, job.diagram_mode)
         for idx, fn in enumerate(functions):
-            if DIAGRAM_MODE == "ast":
+            if mode == "ast":
                 mermaid = ast_mermaid.generate(fn)
             else:
                 # Extract structural signals and stream tokens
@@ -64,10 +69,12 @@ def _process_job(job_id: str):
 
         _db(database.update_job_status(job_id, JobStatus.COMPLETED))
         _broadcast(job_id, {"type": "complete"})
+        logger.info("Job %s completed successfully", job_id)
 
     except Exception as e:
+        logger.error("Job %s failed: %s", job_id, e, exc_info=True)
         _db(database.update_job_status(job_id, JobStatus.FAILED, error_message=str(e)))
         try:
             _broadcast(job_id, {"type": "error", "error": "Analysis failed. Check job details for more info."})
         except Exception:
-            pass
+            logger.warning("Job %s: failed to broadcast error", job_id, exc_info=True)
