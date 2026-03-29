@@ -1,0 +1,21 @@
+# IDE / AI / Tools
+.github/instructions/codacy.instructions.md
+.claude/
+.codacy/
+.vscode/
+
+# Python
+**/*.pyc
+**/__pycache__/
+**/.venv/
+
+# Node
+**/node_modules/
+**/dist/
+
+# Env
+.env
+**/.env
+
+# OS
+.DS_Store
